@@ -69,11 +69,11 @@
 
     {{-- Pending videos, grouped by target playlist --}}
     @if ($pendingByPlaylist->isNotEmpty())
-        <section class="card">
+        <section class="card" id="pending">
             @foreach ($pendingByPlaylist as $playlistId => $videos)
                 <h2 class="row" style="gap: 8px">
                     @if ($hues->has($playlistId))<span class="dot" style="--h: {{ $hues[$playlistId] }}"></span>@endif
-                    {{ $videos->count() }} → {{ $videos->first()->playlist?->title ?? $playlistId }}
+                    <span class="count">{{ $videos->count() }}</span> → {{ $videos->first()->playlist?->title ?? $playlistId }}
                 </h2>
                 <ul class="videos">
                     @foreach ($videos as $video)
@@ -90,7 +90,7 @@
                                 </span>
                                 @if ($video->error)<span class="error">{{ $video->error }}</span>@endif
                             </span>
-                            <form method="post" action="{{ route('videos.remove', $video) }}">
+                            <form method="post" action="{{ route('videos.remove', $video) }}" data-remove>
                                 @csrf @method('delete')<button class="link" title="Skip this video">✕</button>
                             </form>
                         </li>
@@ -107,4 +107,43 @@
             </div>
         </section>
     @endif
+@endsection
+
+@section('scripts')
+<script>
+    // Skip a video in place instead of reloading, so the page keeps its scroll position
+    document.querySelectorAll('form[data-remove]').forEach(form => {
+        form.addEventListener('submit', async event => {
+            event.preventDefault();
+            const item = form.closest('li');
+            const button = form.querySelector('button');
+            button.disabled = true;
+            try {
+                const res = await fetch(form.action, {
+                    method: 'POST', // with the form's _method=delete field
+                    headers: { 'Accept': 'application/json' },
+                    body: new FormData(form),
+                });
+                if (!res.ok) throw new Error(res.status);
+            } catch {
+                form.submit(); // fall back to the normal round trip, which shows any error
+                return;
+            }
+
+            const list = item.parentElement;
+            const heading = list.previousElementSibling;
+            item.remove();
+            const left = list.children.length;
+            if (left) {
+                heading.querySelector('.count').textContent = left;
+            } else {
+                heading.remove();
+                list.remove();
+            }
+            if (!document.querySelector('#pending ul.videos')) {
+                document.getElementById('pending').remove(); // nothing left to accept or discard
+            }
+        });
+    });
+</script>
 @endsection

@@ -157,6 +157,19 @@ class PlaylistSyncTest extends TestCase
         $this->assertNull($a->fresh()->effectivePlaylistId('PL_DEFAULT'));
     }
 
+    public function test_removing_a_pending_video_answers_json_or_redirects(): void
+    {
+        $make = fn (string $id) => PendingVideo::create([
+            'video_id' => $id, 'title' => $id, 'channel_id' => self::CHANNEL_A, 'channel_title' => 'A',
+            'published_at' => now(), 'playlist_id' => 'PL_A',
+        ]);
+
+        $this->deleteJson(route('videos.remove', $make('a1')))->assertOk()->assertJson(['ok' => true]);
+        $this->delete(route('videos.remove', $make('a2')))->assertRedirect();
+
+        $this->assertSame(0, PendingVideo::count());
+    }
+
     public function test_refresh_playlists_resets_targets_of_removed_playlists(): void
     {
         Playlist::create(['playlist_id' => 'PL_GONE', 'title' => 'Gone']);

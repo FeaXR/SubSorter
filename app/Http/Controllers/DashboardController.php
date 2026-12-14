@@ -10,6 +10,7 @@ use App\Services\PlaylistSync;
 use App\Services\YouTubeClient;
 use Closure;
 use Illuminate\Http\Client\RequestException;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -122,9 +123,13 @@ class DashboardController extends Controller
         return back()->with('status', 'Pending list cleared. The last check time was not changed.');
     }
 
-    public function removePending(PendingVideo $pendingVideo): RedirectResponse
+    public function removePending(Request $request, PendingVideo $pendingVideo): RedirectResponse|JsonResponse
     {
         $pendingVideo->delete();
+
+        if ($request->expectsJson()) {
+            return response()->json(['ok' => true]);
+        }
 
         return back();
     }
