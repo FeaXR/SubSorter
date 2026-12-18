@@ -101,19 +101,57 @@ class DashboardController extends Controller
     {
         set_time_limit(600);
 
-        return $this->attempt(function () {
-            $result = $this->sync->addPendingVideos();
+        return $this->attempt(fn () => $this->acceptedMessage($this->sync->addPendingVideos()));
+    }
 
-            $message = "Added {$result['added']} videos.";
-            if ($result['failed']) {
-                $message .= " {$result['failed']} failed and are still in the list.";
-            }
-            if ($result['stopped']) {
-                $message .= " Stopped early: {$result['stopped']}";
+    /**
+     * Accept one video. The page calls this for each video in turn, so it can
+     * show progress instead of waiting for the whole run.
+     */
+    public function addPending(PendingVideo $pendingVideo): JsonResponse
+    {
+        try {
+            return response()->json($this->sync->addPendingVideo($pendingVideo));
+        } catch (Throwable $e) {
+            if (! $e instanceof NotConnectedException) {
+                report($e);
             }
 
-            return $message;
-        });
+            return response()->json(['added' => false, 'error' => $e->getMessage(), 'stop' => true]);
+        }
+    }
+
+    /**
+     * End of a run of addPending calls: move the last check time and flash the summary.
+     */
+    public function finishAccept(Request $request): JsonResponse
+    {
+        $result = $request->validate([
+            'added' => ['required', 'integer', 'min:0'],
+            'failed' => ['required', 'integer', 'min:0'],
+            'stopped' => ['nullable', 'string'],
+        ]);
+
+        $this->sync->finishAdding();
+        session()->flash('status', $this->acceptedMessage($result + ['stopped' => null]));
+
+        return response()->json(['ok' => true]);
+    }
+
+    /**
+     * @param  array{added: int, failed: int, stopped: ?string}  $result
+     */
+    private function acceptedMessage(array $result): string
+    {
+        $message = "Added {$result['added']} videos.";
+        if ($result['failed']) {
+            $message .= " {$result['failed']} failed and are still in the list.";
+        }
+        if ($result['stopped']) {
+            $message .= " Stopped early: {$result['stopped']}";
+        }
+
+        return $message;
     }
 
     public function discard(): RedirectResponse

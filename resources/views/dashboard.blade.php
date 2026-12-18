@@ -10,6 +10,7 @@
     ul.videos .video-title:hover { text-decoration: underline; }
     ul.videos .meta { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
     ul.videos .meta .avatar { width: 20px; height: 20px; font-size: 11px; }
+    ul.videos li.busy { opacity: .5; }
     @media (max-width: 520px) { ul.videos .thumb { width: 112px; } }
 @endsection
 
@@ -77,7 +78,7 @@
                 </h2>
                 <ul class="videos">
                     @foreach ($videos as $video)
-                        <li>
+                        <li data-add="{{ route('videos.add', $video) }}">
                             {{-- Thumbnail straight from YouTube's image CDN, no API call needed --}}
                             <a class="thumb" href="https://www.youtube.com/watch?v={{ $video->video_id }}" target="_blank" rel="noopener" tabindex="-1" aria-hidden="true">
                                 <img src="https://i.ytimg.com/vi/{{ $video->video_id }}/mqdefault.jpg" alt="" loading="lazy" referrerpolicy="no-referrer">
@@ -98,7 +99,7 @@
                 </ul>
             @endforeach
             <div class="row">
-                <form method="post" action="{{ route('videos.accept') }}" data-busy="Adding videos to your playlists…">
+                <form method="post" action="{{ route('videos.accept') }}" id="accept" data-finish="{{ route('videos.accept.finish') }}">
                     @csrf<button class="primary">Accept – add to playlists</button>
                 </form>
                 <form method="post" action="{{ route('videos.discard') }}">
@@ -111,13 +112,40 @@
 
 @section('scripts')
 <script>
+    const token = document.querySelector('meta[name=csrf-token]').content;
+
+    // Take a video off the list, updating its playlist's count and dropping emptied groups
+    function removeItem(item) {
+        const list = item.parentElement;
+        const heading = list.previousElementSibling;
+        item.remove();
+        const left = list.children.length;
+        if (left) {
+            heading.querySelector('.count').textContent = left;
+        } else {
+            heading.remove();
+            list.remove();
+        }
+        if (!document.querySelector('#pending ul.videos')) {
+            document.getElementById('pending').remove(); // nothing left to accept or discard
+        }
+    }
+
+    function showError(item, message) {
+        let error = item.querySelector('.info .error');
+        if (!error) {
+            error = document.createElement('span');
+            error.className = 'error';
+            item.querySelector('.info').append(error);
+        }
+        error.textContent = message;
+    }
+
     // Skip a video in place instead of reloading, so the page keeps its scroll position
     document.querySelectorAll('form[data-remove]').forEach(form => {
         form.addEventListener('submit', async event => {
             event.preventDefault();
-            const item = form.closest('li');
-            const button = form.querySelector('button');
-            button.disabled = true;
+            form.querySelector('button').disabled = true;
             try {
                 const res = await fetch(form.action, {
                     method: 'POST', // with the form's _method=delete field
@@ -129,21 +157,63 @@
                 form.submit(); // fall back to the normal round trip, which shows any error
                 return;
             }
-
-            const list = item.parentElement;
-            const heading = list.previousElementSibling;
-            item.remove();
-            const left = list.children.length;
-            if (left) {
-                heading.querySelector('.count').textContent = left;
-            } else {
-                heading.remove();
-                list.remove();
-            }
-            if (!document.querySelector('#pending ul.videos')) {
-                document.getElementById('pending').remove(); // nothing left to accept or discard
-            }
+            removeItem(form.closest('li'));
         });
+    });
+
+    // Accept: add the videos one request at a time, in list order, so the page shows
+    // progress and stays usable instead of waiting for the whole run
+    const accept = document.getElementById('accept');
+    const warnBeforeLeaving = event => event.preventDefault();
+    accept?.addEventListener('submit', async event => {
+        event.preventDefault();
+        const button = accept.querySelector('button');
+        const items = [...document.querySelectorAll('#pending li[data-add]')];
+        const result = { added: 0, failed: 0, stopped: null };
+        document.querySelectorAll('#pending button').forEach(b => b.disabled = true);
+        addEventListener('beforeunload', warnBeforeLeaving);
+
+        for (const [i, item] of items.entries()) {
+            button.textContent = `Adding ${i + 1} of ${items.length}…`;
+            item.classList.add('busy');
+            let outcome;
+            try {
+                const res = await fetch(item.dataset.add, {
+                    method: 'POST',
+                    headers: { 'Accept': 'application/json', 'X-CSRF-TOKEN': token },
+                });
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                outcome = await res.json();
+            } catch (e) {
+                outcome = { added: false, error: `Request failed (${e.message}), try again later.`, stop: true };
+            }
+            item.classList.remove('busy');
+
+            if (outcome.added) {
+                result.added++;
+                removeItem(item);
+            } else {
+                result.failed++;
+                showError(item, outcome.error);
+            }
+            if (outcome.stop) {
+                result.stopped = outcome.error;
+                break;
+            }
+        }
+
+        // Moves the last check time and sets the summary shown after the reload
+        button.textContent = 'Finishing…';
+        try {
+            await fetch(accept.dataset.finish, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': token },
+                body: JSON.stringify(result),
+            });
+        } finally {
+            removeEventListener('beforeunload', warnBeforeLeaving);
+            location.reload();
+        }
     });
 </script>
 @endsection

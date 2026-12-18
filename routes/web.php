@@ -20,6 +20,8 @@ Route::patch('/channels/{subscription}', [ChannelController::class, 'update'])->
 
 Route::post('/videos/load', [DashboardController::class, 'loadVideos'])->name('videos.load');
 Route::post('/videos/accept', [DashboardController::class, 'accept'])->name('videos.accept');
+Route::post('/videos/accept/finish', [DashboardController::class, 'finishAccept'])->name('videos.accept.finish');
+Route::post('/videos/{pendingVideo}/add', [DashboardController::class, 'addPending'])->name('videos.add');
 Route::post('/videos/discard', [DashboardController::class, 'discard'])->name('videos.discard');
 Route::delete('/videos/{pendingVideo}', [DashboardController::class, 'removePending'])->name('videos.remove');
 

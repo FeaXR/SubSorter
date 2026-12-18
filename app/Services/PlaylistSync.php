@@ -218,19 +218,12 @@ class PlaylistSync
         $result = ['added' => 0, 'failed' => 0, 'stopped' => null];
 
         foreach ($videos as $i => $video) {
-            try {
-                $this->youtube->addToPlaylist($video->playlist_id, $video->video_id);
-                $video->delete();
-                $result['added']++;
-            } catch (RequestException $e) {
-                [$message, $reason] = YouTubeClient::describeError($e);
-                $video->update(['error' => $message]);
-                $result['failed']++;
+            $outcome = $this->addPendingVideo($video);
+            $outcome['added'] ? $result['added']++ : $result['failed']++;
 
-                if (in_array($reason, ['quotaExceeded', 'rateLimitExceeded', 'dailyLimitExceeded'], true)) {
-                    $result['stopped'] = $message;
-                    break;
-                }
+            if ($outcome['stop']) {
+                $result['stopped'] = $outcome['error'];
+                break;
             }
 
             if ($progress) {
@@ -238,13 +231,46 @@ class PlaylistSync
             }
         }
 
-        // Everything up to the newest loaded video has now been handled
+        $this->finishAdding();
+
+        return $result;
+    }
+
+    /**
+     * Add one pending video to its playlist. On success it leaves the list; on
+     * failure it stays with the error message. "stop" means the quota or rate
+     * limit was hit, so adding more now would fail too.
+     *
+     * @return array{added: bool, error: ?string, stop: bool}
+     */
+    public function addPendingVideo(PendingVideo $video): array
+    {
+        try {
+            $this->youtube->addToPlaylist($video->playlist_id, $video->video_id);
+            $video->delete();
+
+            return ['added' => true, 'error' => null, 'stop' => false];
+        } catch (RequestException $e) {
+            [$message, $reason] = YouTubeClient::describeError($e);
+            $video->update(['error' => $message]);
+
+            return [
+                'added' => false,
+                'error' => $message,
+                'stop' => in_array($reason, ['quotaExceeded', 'rateLimitExceeded', 'dailyLimitExceeded'], true),
+            ];
+        }
+    }
+
+    /**
+     * After an add run: everything up to the newest loaded video has now been handled.
+     */
+    public function finishAdding(): void
+    {
         if ($until = Setting::get(self::PENDING_UNTIL)) {
             $this->setLastRequestAt(Carbon::parse($until));
             Setting::forget(self::PENDING_UNTIL);
         }
-
-        return $result;
     }
 
     public function discardPendingVideos(): void

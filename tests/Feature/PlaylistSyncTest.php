@@ -308,6 +308,32 @@ class PlaylistSyncTest extends TestCase
         Http::assertSentCount(1);
     }
 
+    public function test_videos_can_be_accepted_one_at_a_time(): void
+    {
+        $make = fn (string $id) => PendingVideo::create([
+            'video_id' => $id, 'title' => $id, 'channel_id' => self::CHANNEL_A, 'channel_title' => 'A',
+            'published_at' => now(), 'playlist_id' => 'PL_A',
+        ]);
+        $v1 = $make('v1');
+        $v2 = $make('v2');
+        Setting::put(PlaylistSync::PENDING_UNTIL, '2026-10-11T20:00:00+00:00');
+
+        Http::fakeSequence('*playlistItems*')
+            ->push([])
+            ->push(['error' => ['message' => 'Quota exceeded.', 'errors' => [['reason' => 'quotaExceeded']]]], 403);
+
+        $this->postJson(route('videos.add', $v1))->assertOk()->assertExactJson(['added' => true, 'error' => null, 'stop' => false]);
+        $this->postJson(route('videos.add', $v2))->assertOk()->assertJson(['added' => false, 'error' => 'Quota exceeded.', 'stop' => true]);
+
+        $this->assertSame(['v2'], PendingVideo::pluck('video_id')->all());
+        $this->assertSame('Quota exceeded.', $v2->fresh()->error);
+
+        $this->postJson(route('videos.accept.finish'), ['added' => 1, 'failed' => 1, 'stopped' => 'Quota exceeded.'])
+            ->assertOk()
+            ->assertSessionHas('status', 'Added 1 videos. 1 failed and are still in the list. Stopped early: Quota exceeded.');
+        $this->assertTrue($this->sync()->lastRequestAt()->equalTo(Carbon::parse('2026-10-11T20:00:00Z')));
+    }
+
     public function test_pages_render(): void
     {
         $this->setUpChannels();
