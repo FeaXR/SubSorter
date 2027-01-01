@@ -47,7 +47,8 @@ Search ignores accents, so `cafe` finds *Café Cartography*.
 - **Videos and/or Shorts per channel:** pick regular videos, Shorts, both, or neither.
 - **Review before adding:** new uploads show up grouped by target playlist with
   thumbnails. Remove anything you don't want, then accept.
-- **No duplicates:** only uploads published since the last accepted check are picked up.
+- **No duplicates:** only uploads published since the last accepted check are picked up,
+  and a video the app has already added is never added again.
   You can set that time manually, e.g. when migrating from another tool.
 - **Quota friendly:** one API request per checked channel, with no extra calls for thumbnails
   or channel icons. Skipped channels aren't requested at all.

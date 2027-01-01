@@ -282,6 +282,32 @@ class PlaylistSyncTest extends TestCase
         $this->assertSame([['PL_A', 'a1'], ['PL_A', 'a2'], ['PL_DEFAULT', 'b1']], $inserted);
     }
 
+    public function test_added_video_is_not_loaded_again_with_a_later_publish_time(): void
+    {
+        $this->setUpChannels();
+        Subscription::where('channel_id', '!=', self::CHANNEL_A)->update(['skip' => true]);
+
+        Http::fake([
+            $this->uploads(self::CHANNEL_A) => Http::sequence()
+                ->push(['items' => [$this->item('premiere', self::CHANNEL_A, '2026-10-10T10:00:00Z')]])
+                ->push(['items' => [
+                    $this->item('premiere', self::CHANNEL_A, '2026-10-11T20:00:00Z'),
+                    $this->item('new', self::CHANNEL_A, '2026-10-11T10:00:00Z'),
+                ]]),
+            'https://www.googleapis.com/youtube/v3/playlistItems?part=snippet' => Http::response([]),
+        ]);
+
+        $this->sync()->loadNewVideos();
+        $this->sync()->addPendingVideos();
+        $result = $this->sync()->loadNewVideos();
+
+        $this->assertSame(1, $result['videos']);
+        $this->assertSame(['new'], PendingVideo::pluck('video_id')->all());
+
+        $this->sync()->addPendingVideos();
+        $this->assertTrue($this->sync()->lastRequestAt()->equalTo(Carbon::parse('2026-10-11T20:00:00Z')));
+    }
+
     public function test_quota_error_stops_and_keeps_remaining_videos(): void
     {
         foreach (['v1', 'v2'] as $i => $id) {

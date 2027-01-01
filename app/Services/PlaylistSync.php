@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\AddedVideo;
 use App\Models\PendingVideo;
 use App\Models\Playlist;
 use App\Models\Setting;
@@ -162,7 +163,8 @@ class PlaylistSync
 
     /**
      * Fetch videos published since the last request into the pending list.
-     * Skipped channels (and channels without any target) are not checked.
+     * Skipped channels (and channels without any target) are not checked, and
+     * videos that were already added are left out.
      *
      * @return array{videos: int, channels: int, first_run: bool}
      */
@@ -184,11 +186,19 @@ class PlaylistSync
 
         $videos = $this->youtube->videosPublishedBetween($uploadFeeds, $since, now(), $progress);
 
+        $added = AddedVideo::pluck('video_id')->flip();
+
         $count = 0;
         $pendingUntil = ($stored = Setting::get(self::PENDING_UNTIL)) ? Carbon::parse($stored) : $since;
 
         foreach ($videos as $video) {
             if (! $playlistId = $targets->get($video['channel_id'])) {
+                continue;
+            }
+
+            $pendingUntil = $pendingUntil->max($video['published_at']);
+
+            if ($added->has($video['video_id'])) {
                 continue;
             }
 
@@ -198,7 +208,6 @@ class PlaylistSync
             );
 
             $count++;
-            $pendingUntil = $pendingUntil->max($video['published_at']);
         }
 
         Setting::put(self::PENDING_UNTIL, $pendingUntil->utc()->toIso8601String());
@@ -246,7 +255,11 @@ class PlaylistSync
     public function addPendingVideo(PendingVideo $video): array
     {
         try {
-            $this->youtube->addToPlaylist($video->playlist_id, $video->video_id);
+            // May have been added by another run (scheduler, second tab) since the list was read
+            if (! AddedVideo::where('video_id', $video->video_id)->exists()) {
+                $this->youtube->addToPlaylist($video->playlist_id, $video->video_id);
+                AddedVideo::create(['video_id' => $video->video_id]);
+            }
             $video->delete();
 
             return ['added' => true, 'error' => null, 'stop' => false];
